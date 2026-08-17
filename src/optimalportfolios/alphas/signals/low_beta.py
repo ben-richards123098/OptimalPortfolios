@@ -22,6 +22,7 @@ import pandas as pd
 import qis as qis
 from typing import Dict, Mapping, Optional, Tuple, Union
 
+from factorlasso.factor_covar import RollingFactorCovarData
 from optimalportfolios.alphas.signals.utils import resolve_span, score_within_clusters
 
 
@@ -186,7 +187,7 @@ def _compute_low_beta_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_low_beta_cluster_alpha(
         prices: pd.DataFrame,
         benchmark_price: pd.Series = None,
-        rolling_clusters: Dict[pd.Timestamp, pd.Series] = None,
+        rolling_covar_data: RollingFactorCovarData = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         beta_span: Union[int, Mapping[str, int]] = 12,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.EWMA,
@@ -202,8 +203,8 @@ def compute_low_beta_cluster_alpha(
     Args:
         prices: Asset price panel. Index=dates, columns=tickers.
         benchmark_price: Benchmark price series. If None, uses equal-weight.
-        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
-            Extracted from RollingFactorCovarData via extract_rolling_clusters().
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
+            Provides per-date cluster assignments, linkage matrices, and cutoffs.
         returns_freq: Return frequency. String or pd.Series for mixed-freq.
         beta_span: EWMA span for beta estimation.
             Either a scalar applied at every reporting cadence, or a per-cadence mapping
@@ -215,8 +216,7 @@ def compute_low_beta_cluster_alpha(
     Returns:
         Tuple of (beta_cluster_score, raw_beta).
     """
-    if rolling_clusters is None:
-        rolling_clusters = {}
+    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
 
     if isinstance(returns_freq, pd.Series):
         raw_beta = _compute_raw_beta_mixed_freq(
@@ -238,7 +238,7 @@ def compute_low_beta_cluster_alpha(
     # score within time-varying clusters
     beta_cluster_score = score_within_clusters(
         raw_signal=negated_beta,
-        rolling_clusters=rolling_clusters,
+        rolling_covar_data=covar_data,
         min_cluster_size=min_cluster_size)
 
     return beta_cluster_score, raw_beta

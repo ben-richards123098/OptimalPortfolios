@@ -20,6 +20,7 @@ import pandas as pd
 import qis as qis
 from typing import Dict, Mapping, Optional, Tuple, Union
 
+from factorlasso.factor_covar import RollingFactorCovarData
 from optimalportfolios.alphas.signals.utils import resolve_span, score_within_clusters
 
 
@@ -217,7 +218,7 @@ def _compute_momentum_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_momentum_cluster_alpha(
         prices: pd.DataFrame,
         benchmark_price: pd.Series = None,
-        rolling_clusters: Dict[pd.Timestamp, pd.Series] = None,
+        rolling_covar_data: RollingFactorCovarData = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         long_span: Union[int, Mapping[str, int]] = 12,
         short_span: Optional[Union[int, Mapping[str, int]]] = None,
@@ -237,8 +238,8 @@ def compute_momentum_cluster_alpha(
         prices: Asset price panel. Index=dates, columns=tickers.
         benchmark_price: Benchmark price series for excess return computation.
             If None, uses raw returns (no benchmark subtraction).
-        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
-            Extracted from RollingFactorCovarData via extract_rolling_clusters().
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
+            Provides per-date cluster assignments, linkage matrices, and cutoffs.
         returns_freq: Return frequency. String or pd.Series for mixed-freq.
         long_span: EWMA span for the long momentum signal.
             Either a scalar applied at every reporting cadence, or a per-cadence mapping
@@ -256,8 +257,7 @@ def compute_momentum_cluster_alpha(
     Returns:
         Tuple of (momentum_cluster_score, raw_momentum).
     """
-    if rolling_clusters is None:
-        rolling_clusters = {}
+    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
 
     if isinstance(returns_freq, pd.Series):
         raw_momentum = _compute_raw_momentum_mixed_freq(
@@ -280,7 +280,7 @@ def compute_momentum_cluster_alpha(
     # score within time-varying clusters
     momentum_cluster_score = score_within_clusters(
         raw_signal=raw_momentum,
-        rolling_clusters=rolling_clusters,
+        rolling_covar_data=covar_data,
         min_cluster_size=min_cluster_size)
 
     return momentum_cluster_score, raw_momentum

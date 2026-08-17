@@ -169,12 +169,16 @@ def test_the_mixed_cadence_path_also_scores_within_groups(universe: dict) -> Non
 def test_cluster_scoring_returns_the_shared_raw_signal(universe: dict) -> None:
     """The cluster entry point changes only the scoring, so the raw signal is unchanged."""
     prices = universe['prices']
+    from types import SimpleNamespace
     dates = prices.index[-6:]
-    clusters = {date: pd.Series(np.arange(len(prices.columns)) % 3, index=prices.columns)
-                for date in dates}
+    cluster_series = {date: pd.Series(np.arange(len(prices.columns)) % 3, index=prices.columns)
+                      for date in dates}
+    covar_data = SimpleNamespace(
+        data={date: SimpleNamespace(clusters=s, linkages=None, cutoffs=None)
+              for date, s in cluster_series.items()})
     _, raw_cluster = compute_residual_reversal_cluster_alpha(
         prices=prices, benchmark_price=universe['benchmark_price'],
-        rolling_clusters=clusters, returns_freq='ME')
+        rolling_covar_data=covar_data, returns_freq='ME')
     _, raw_plain = compute_residual_reversal_alpha(
         prices=prices, benchmark_price=universe['benchmark_price'], returns_freq='ME')
     pd.testing.assert_frame_equal(raw_cluster, raw_plain)
@@ -182,12 +186,16 @@ def test_cluster_scoring_returns_the_shared_raw_signal(universe: dict) -> None:
 
 def test_cluster_scoring_still_negates_relative_to_residual_momentum(universe: dict) -> None:
     """The sign flip lives in the shared raw signal, so it survives cluster scoring."""
+    from types import SimpleNamespace
     prices = universe['prices']
-    clusters = {date: pd.Series(np.arange(len(prices.columns)) % 3, index=prices.columns)
-                for date in prices.index[-6:]}
+    cluster_series = {date: pd.Series(np.arange(len(prices.columns)) % 3, index=prices.columns)
+                      for date in prices.index[-6:]}
+    covar_data = SimpleNamespace(
+        data={date: SimpleNamespace(clusters=s, linkages=None, cutoffs=None)
+              for date, s in cluster_series.items()})
     _, raw_cluster = compute_residual_reversal_cluster_alpha(
         prices=prices, benchmark_price=universe['benchmark_price'],
-        rolling_clusters=clusters, returns_freq='ME')
+        rolling_covar_data=covar_data, returns_freq='ME')
     _, raw_momentum = compute_residual_momentum_alpha(
         prices=prices, benchmark_price=universe['benchmark_price'], returns_freq='ME',
         beta_span=12, long_span=1, vol_span=13)
