@@ -27,6 +27,7 @@ import pandas as pd
 import qis as qis
 from typing import Dict, Mapping, Optional, Tuple, Union
 
+from factorlasso.factor_covar import RollingFactorCovarData
 from optimalportfolios.alphas.signals.utils import resolve_span, score_within_clusters
 
 
@@ -193,7 +194,7 @@ def _compute_ra_carry_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_ra_carry_cluster_alpha(
         prices: pd.DataFrame,
         carry: pd.DataFrame,
-        rolling_clusters: Dict[pd.Timestamp, pd.Series] = None,
+        rolling_covar_data: RollingFactorCovarData = None,
         returns_freq: Union[str, pd.Series] = 'W-WED',
         vol_span: Optional[Union[int, Mapping[str, int]]] = 13,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.NONE,
@@ -211,8 +212,8 @@ def compute_ra_carry_cluster_alpha(
         prices: Asset price panel. Index=dates, columns=tickers. Used for the
             volatility normalisation only.
         carry: Instrument yield (carry) panel. Index=dates, columns=tickers.
-        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
-            Extracted from RollingFactorCovarData via extract_rolling_clusters().
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
+            Provides per-date cluster assignments, linkage matrices, and cutoffs.
         returns_freq: Return frequency for the vol estimate. String or pd.Series
             for mixed-freq.
         vol_span: EWMA span for volatility normalisation.
@@ -225,8 +226,7 @@ def compute_ra_carry_cluster_alpha(
     Returns:
         Tuple of (carry_cluster_score, raw_ra_carry).
     """
-    if rolling_clusters is None:
-        rolling_clusters = {}
+    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
 
     if isinstance(returns_freq, pd.Series):
         raw_ra_carry = _compute_raw_ra_carry_mixed_freq(
@@ -245,7 +245,7 @@ def compute_ra_carry_cluster_alpha(
     # score within time-varying clusters
     carry_cluster_score = score_within_clusters(
         raw_signal=raw_ra_carry,
-        rolling_clusters=rolling_clusters,
+        rolling_covar_data=covar_data,
         min_cluster_size=min_cluster_size)
 
     return carry_cluster_score, raw_ra_carry

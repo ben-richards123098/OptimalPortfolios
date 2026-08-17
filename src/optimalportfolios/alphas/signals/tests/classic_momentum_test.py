@@ -108,18 +108,20 @@ def test_fixed_groups_change_scores_but_not_raw_momentum() -> None:
 
 def test_cluster_constructor_changes_only_the_scoring_layer() -> None:
     """The cluster entry point must reuse raw classic momentum without alteration."""
+    from types import SimpleNamespace
     navs = prices()
     assignment = pd.Series(['x', 'x', 'x', 'y', 'y', 'y'], index=navs.columns)
-    rolling_clusters = {navs.index[0]: assignment}
+    snapshot = SimpleNamespace(clusters=assignment, linkages=None, cutoffs=None)
+    covar_snapshots = {navs.index[0]: snapshot}
     _, standard_raw = compute_classic_momentum_alpha(prices=navs)
     cluster_score, cluster_raw = compute_classic_momentum_cluster_alpha(
         prices=navs,
-        rolling_clusters=rolling_clusters,
+        rolling_covar_data=SimpleNamespace(data=covar_snapshots),
         min_cluster_size=2,
     )
     expected_score = score_within_clusters(
         raw_signal=standard_raw,
-        rolling_clusters=rolling_clusters,
+        rolling_covar_data=covar_snapshots,
         min_cluster_size=2,
     )
 

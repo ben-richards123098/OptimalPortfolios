@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import qis
 
+from factorlasso.factor_covar import RollingFactorCovarData
 from optimalportfolios.alphas.signals.utils import resolve_span, score_within_clusters
 
 
@@ -229,7 +230,7 @@ def compute_classic_momentum_alpha(
 
 def compute_classic_momentum_cluster_alpha(
         prices: pd.DataFrame,
-        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
+        rolling_covar_data: Optional[RollingFactorCovarData] = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         lookback_periods: PeriodSpec = 12,
         skip_periods: PeriodSpec = 1,
@@ -239,7 +240,8 @@ def compute_classic_momentum_cluster_alpha(
 
     Args:
         prices: Asset price panel with dates on the index and tickers in columns.
-        rolling_clusters: Mapping from estimation dates to ticker-cluster labels.
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
+            Provides per-date cluster assignments, linkage matrices, and cutoffs.
         returns_freq: Uniform return cadence, or a Series mapping assets to cadences.
         lookback_periods: Included return observations, scalar or cadence mapping.
         skip_periods: Latest excluded return observations, scalar or cadence mapping.
@@ -267,9 +269,10 @@ def compute_classic_momentum_cluster_alpha(
             lookback_periods=lookback,
             skip_periods=skip,
         )
+    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
     momentum_score = score_within_clusters(
         raw_signal=raw_momentum,
-        rolling_clusters=rolling_clusters or {},
+        rolling_covar_data=covar_data,
         min_cluster_size=min_cluster_size,
     )
     return momentum_score, raw_momentum

@@ -23,6 +23,8 @@ import qis as qis
 from scipy.optimize import linear_sum_assignment
 from typing import Dict, List, Mapping, Optional, Tuple, Union
 
+from factorlasso.factor_covar import CurrentFactorCovarData
+
 
 def resolve_span(span: Optional[Union[int, Mapping[str, int]]],
                  freq: str,
@@ -112,7 +114,7 @@ def extract_rolling_clusters(
 
 def score_within_clusters(
         raw_signal: pd.DataFrame,
-        rolling_clusters: Dict[pd.Timestamp, pd.Series],
+        rolling_covar_data: Dict[pd.Timestamp, CurrentFactorCovarData],
         min_cluster_size: int = 3,
 ) -> pd.DataFrame:
     """Apply cross-sectional scoring within time-varying clusters.
@@ -131,8 +133,9 @@ def score_within_clusters(
 
     Args:
         raw_signal: Raw signal values (T × N).
-        rolling_clusters: Dict mapping dates to cluster assignments
-            (pd.Series with ticker index and cluster_id values).
+        rolling_covar_data: Dict mapping estimation dates to
+            CurrentFactorCovarData snapshots. The .clusters, .linkages,
+            and .cutoffs attributes are available for each date.
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size are scored using
             global statistics. Default 3.
@@ -140,11 +143,11 @@ def score_within_clusters(
     Returns:
         Cross-sectional scores (T × N) scored within time-varying clusters.
     """
-    if not rolling_clusters:
+    if not rolling_covar_data:
         # no clusters available: fall back to global scoring
         return qis.df_to_cross_sectional_score(df=raw_signal)
 
-    cluster_dates = sorted(rolling_clusters.keys())
+    cluster_dates = sorted(rolling_covar_data.keys())
     first_cluster_date = cluster_dates[0]
     all_cols = raw_signal.columns.tolist()
     scores = []
@@ -173,7 +176,8 @@ def score_within_clusters(
             scores.append(pd.Series(0.0, index=all_cols, name=date))
             continue
 
-        clusters_t = rolling_clusters[cluster_date]
+        covar_data = rolling_covar_data[cluster_date]
+        clusters_t = covar_data.clusters
 
         # defensive: drop NaN cluster assignments, intersect with signal columns
         clusters_t = clusters_t.dropna()

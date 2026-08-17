@@ -38,6 +38,12 @@ TICKERS = [f't{i}' for i in range(8)]
 SIGNAL_DATES = pd.DatetimeIndex(['2024-01-31', '2024-02-29', '2024-03-31'])
 
 
+def make_covar_snapshots(clusters_by_date: dict) -> dict:
+    """Wrap bare cluster Series in a minimal covar snapshot for score_within_clusters."""
+    return {date: SimpleNamespace(clusters=series, linkages=None, cutoffs=None)
+            for date, series in clusters_by_date.items()}
+
+
 def make_raw_signal(dates=SIGNAL_DATES) -> pd.DataFrame:
     """A raw signal panel with a distinct, monotone spread across tickers."""
     values = np.arange(len(TICKERS), dtype=float)
@@ -134,7 +140,7 @@ def make_rolling_covar_data(clusters_by_date: dict) -> SimpleNamespace:
     an estimator happened to produce.
     """
     return SimpleNamespace(
-        data={date: SimpleNamespace(clusters=clusters)
+        data={date: SimpleNamespace(clusters=clusters, linkages=None, cutoffs=None)
               for date, clusters in clusters_by_date.items()})
 
 
@@ -192,7 +198,7 @@ def test_extract_rolling_clusters_drops_a_date_that_covers_none_of_the_universe(
 def test_scoring_without_clusters_falls_back_to_the_full_cross_section() -> None:
     """with no cluster data at all the signal is scored globally, not zeroed"""
     raw = make_raw_signal()
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters={})
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data={})
     assert scored.shape == raw.shape
     assert not np.allclose(scored.to_numpy(), 0.0)
 
@@ -201,7 +207,7 @@ def test_dates_before_the_first_cluster_estimation_score_zero() -> None:
     """a date with no assignment yet must not borrow a later one — that is look-ahead"""
     raw = make_raw_signal()
     clusters = {SIGNAL_DATES[1]: pd.Series(['a'] * 4 + ['b'] * 4, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters)
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters))
     assert np.allclose(scored.loc[SIGNAL_DATES[0]].to_numpy(), 0.0)
     assert not np.allclose(scored.loc[SIGNAL_DATES[1]].to_numpy(), 0.0)
 
@@ -211,7 +217,7 @@ def test_a_large_cluster_is_scored_against_its_own_members() -> None:
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     # one cluster of 5 (above min_cluster_size) and one of 3
     clusters = {SIGNAL_DATES[0]: pd.Series(['big'] * 5 + ['small'] * 3, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters),
                                    min_cluster_size=3)
     big_cols = TICKERS[:5]
     row = raw.loc[SIGNAL_DATES[0], big_cols]
@@ -224,7 +230,7 @@ def test_a_small_cluster_is_scored_against_the_whole_cross_section() -> None:
     """a z-score over three points is noise, so small clusters use global statistics"""
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['big'] * 5 + ['small'] * 3, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters),
                                    min_cluster_size=3)
     small_cols = TICKERS[5:]
     whole_row = raw.loc[SIGNAL_DATES[0]]
@@ -237,9 +243,10 @@ def test_min_cluster_size_moves_the_boundary() -> None:
     """raising the threshold pushes a cluster from within-cluster to global scoring"""
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['big'] * 5 + ['small'] * 3, index=TICKERS)}
-    within = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    snapshots = make_covar_snapshots(clusters)
+    within = score_within_clusters(raw_signal=raw, rolling_covar_data=snapshots,
                                    min_cluster_size=3)
-    globally = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    globally = score_within_clusters(raw_signal=raw, rolling_covar_data=snapshots,
                                      min_cluster_size=6)
     assert not np.allclose(within.loc[SIGNAL_DATES[0], TICKERS[:5]].to_numpy(),
                            globally.loc[SIGNAL_DATES[0], TICKERS[:5]].to_numpy())
@@ -249,7 +256,7 @@ def test_a_single_cluster_partition_is_scored_globally() -> None:
     """one cluster is not a partition, so the degenerate branch scores the universe"""
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['only'] * len(TICKERS), index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters)
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters))
     whole_row = raw.loc[SIGNAL_DATES[0]]
     expected = (whole_row - whole_row.mean()) / whole_row.std()
     np.testing.assert_allclose(scored.loc[SIGNAL_DATES[0]].to_numpy(),
@@ -262,7 +269,7 @@ def test_the_most_recent_assignment_is_carried_forward() -> None:
     raw = make_raw_signal(dates=dates)
     clusters = {dates[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS),
                 dates[2]: pd.Series(['b'] * 3 + ['a'] * 5, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters),
                                    min_cluster_size=3)
     # the February row is scored under January's partition: the first five are the big cluster
     row = raw.loc[dates[1], TICKERS[:5]]
@@ -275,7 +282,7 @@ def test_assets_absent_from_the_partition_score_zero() -> None:
     """an unclustered asset gets no score rather than an arbitrary one"""
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['big'] * 5, index=TICKERS[:5])}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters),
                                    min_cluster_size=3)
     assert np.allclose(scored.loc[SIGNAL_DATES[0], TICKERS[5:]].to_numpy(), 0.0)
 
@@ -291,7 +298,7 @@ def test_a_row_with_almost_everything_missing_scores_on_the_raw_values() -> None
     raw.loc[SIGNAL_DATES[0], TICKERS[1:]] = np.nan  # only t0 reported this date
     # two clusters over three assets, so the degenerate single-cluster branch is not taken
     clusters = {SIGNAL_DATES[0]: pd.Series(['a', 'a', 'b'], index=TICKERS[:3])}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters),
                                    min_cluster_size=3)
     assert scored.loc[SIGNAL_DATES[0], TICKERS[0]] == raw.loc[SIGNAL_DATES[0], TICKERS[0]]
 
@@ -308,7 +315,7 @@ def test_a_lookup_that_returns_nothing_scores_the_row_zero(monkeypatch) -> None:
                         lambda index, date: None)
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters)
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters))
     assert np.allclose(scored.loc[SIGNAL_DATES[0]].to_numpy(), 0.0)
 
 
@@ -325,7 +332,7 @@ def test_a_lookup_that_raises_scores_the_row_zero(monkeypatch) -> None:
     monkeypatch.setattr(qis, 'find_upto_date_from_datetime_index', _raise)
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     clusters = {SIGNAL_DATES[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS)}
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters=clusters)
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=make_covar_snapshots(clusters))
     assert np.allclose(scored.loc[SIGNAL_DATES[0]].to_numpy(), 0.0)
 
 
@@ -333,8 +340,8 @@ def test_nan_cluster_assignments_are_dropped() -> None:
     """a NaN assignment must not create a cluster of its own"""
     raw = make_raw_signal(dates=SIGNAL_DATES[:1])
     assignment = pd.Series(['big'] * 5 + ['small'] * 2 + [np.nan], index=TICKERS)
-    scored = score_within_clusters(raw_signal=raw, rolling_clusters={SIGNAL_DATES[0]:
-                                                                     assignment})
+    scored = score_within_clusters(raw_signal=raw,
+                                   rolling_covar_data=make_covar_snapshots({SIGNAL_DATES[0]: assignment}))
     assert scored.shape == raw.shape
     assert scored.loc[SIGNAL_DATES[0], TICKERS[-1]] == 0.0
 
