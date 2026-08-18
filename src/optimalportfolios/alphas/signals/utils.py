@@ -112,10 +112,35 @@ def extract_rolling_clusters(
     return rolling_clusters
 
 
+def _resolve_rolling_clusters(
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
+        rolling_covar_data: Optional[Dict[pd.Timestamp, CurrentFactorCovarData]] = None,
+) -> Dict[pd.Timestamp, pd.Series]:
+    """Normalise either accepted cluster source to date → cluster-label Series.
+
+    Callers may hand over the pre-extracted assignments (``rolling_clusters``, the
+    long-standing form) or the estimator snapshots they came from
+    (``rolling_covar_data``). Scoring reads cluster labels either way, so the two
+    are interchangeable and only one may be supplied.
+
+    Snapshots whose ``.clusters`` is None carry no assignment for that date and
+    are dropped, matching :func:`extract_rolling_clusters`.
+    """
+    if rolling_clusters and rolling_covar_data:
+        raise ValueError("supply rolling_clusters or rolling_covar_data, not both")
+
+    if rolling_covar_data:
+        return {date: snapshot.clusters for date, snapshot in rolling_covar_data.items()
+                if snapshot.clusters is not None}
+
+    return dict(rolling_clusters) if rolling_clusters else {}
+
+
 def score_within_clusters(
         raw_signal: pd.DataFrame,
-        rolling_covar_data: Dict[pd.Timestamp, CurrentFactorCovarData],
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
         min_cluster_size: int = 3,
+        rolling_covar_data: Optional[Dict[pd.Timestamp, CurrentFactorCovarData]] = None,
 ) -> pd.DataFrame:
     """Apply cross-sectional scoring within time-varying clusters.
 
@@ -133,21 +158,28 @@ def score_within_clusters(
 
     Args:
         raw_signal: Raw signal values (T × N).
-        rolling_covar_data: Dict mapping estimation dates to
-            CurrentFactorCovarData snapshots. The .clusters, .linkages,
-            and .cutoffs attributes are available for each date.
+        rolling_clusters: Dict mapping dates to cluster assignments
+            (pd.Series with ticker index and cluster_id values).
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size are scored using
             global statistics. Default 3.
+        rolling_covar_data: Dict mapping estimation dates to
+            CurrentFactorCovarData snapshots, accepted instead of
+            ``rolling_clusters``. Only ``.clusters`` is read here; ``.linkages``
+            and ``.cutoffs`` ride along for callers that need them. Supplying
+            both sources raises ValueError.
 
     Returns:
         Cross-sectional scores (T × N) scored within time-varying clusters.
     """
-    if not rolling_covar_data:
+    clusters_by_date = _resolve_rolling_clusters(rolling_clusters=rolling_clusters,
+                                                 rolling_covar_data=rolling_covar_data)
+
+    if not clusters_by_date:
         # no clusters available: fall back to global scoring
         return qis.df_to_cross_sectional_score(df=raw_signal)
 
-    cluster_dates = sorted(rolling_covar_data.keys())
+    cluster_dates = sorted(clusters_by_date.keys())
     first_cluster_date = cluster_dates[0]
     all_cols = raw_signal.columns.tolist()
     scores = []
@@ -176,8 +208,7 @@ def score_within_clusters(
             scores.append(pd.Series(0.0, index=all_cols, name=date))
             continue
 
-        covar_data = rolling_covar_data[cluster_date]
-        clusters_t = covar_data.clusters
+        clusters_t = clusters_by_date[cluster_date]
 
         # defensive: drop NaN cluster assignments, intersect with signal columns
         clusters_t = clusters_t.dropna()

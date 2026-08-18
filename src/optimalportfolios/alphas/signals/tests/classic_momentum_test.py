@@ -129,6 +129,28 @@ def test_cluster_constructor_changes_only_the_scoring_layer() -> None:
     pd.testing.assert_frame_equal(cluster_score, expected_score)
 
 
+def test_the_cluster_entry_point_still_accepts_pre_extracted_clusters() -> None:
+    """Callers already passing rolling_clusters must keep working, and get the same scores."""
+    from types import SimpleNamespace
+    navs = prices()
+    assignment = pd.Series(['x', 'x', 'x', 'y', 'y', 'y'], index=navs.columns)
+    rolling_clusters = {navs.index[0]: assignment}
+    covar_snapshots = {navs.index[0]: SimpleNamespace(clusters=assignment,
+                                                      linkages=None, cutoffs=None)}
+    from_clusters, _ = compute_classic_momentum_cluster_alpha(
+        prices=navs,
+        rolling_clusters=rolling_clusters,
+        min_cluster_size=2,
+    )
+    from_snapshots, _ = compute_classic_momentum_cluster_alpha(
+        prices=navs,
+        rolling_covar_data=SimpleNamespace(data=covar_snapshots),
+        min_cluster_size=2,
+    )
+
+    pd.testing.assert_frame_equal(from_clusters, from_snapshots)
+
+
 def test_mixed_cadence_mappings_cover_and_order_every_asset() -> None:
     """Per-cadence lookback and skip mappings merge back without column drift."""
     navs = prices()

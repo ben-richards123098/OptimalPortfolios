@@ -218,13 +218,14 @@ def _compute_momentum_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_momentum_cluster_alpha(
         prices: pd.DataFrame,
         benchmark_price: pd.Series = None,
-        rolling_covar_data: RollingFactorCovarData = None,
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         long_span: Union[int, Mapping[str, int]] = 12,
         short_span: Optional[Union[int, Mapping[str, int]]] = None,
         vol_span: Optional[Union[int, Mapping[str, int]]] = 13,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.NONE,
         min_cluster_size: int = 3,
+        rolling_covar_data: Optional[RollingFactorCovarData] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Compute momentum scores with time-varying cluster-based scoring.
@@ -238,8 +239,8 @@ def compute_momentum_cluster_alpha(
         prices: Asset price panel. Index=dates, columns=tickers.
         benchmark_price: Benchmark price series for excess return computation.
             If None, uses raw returns (no benchmark subtraction).
-        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
-            Provides per-date cluster assignments, linkage matrices, and cutoffs.
+        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
+            Extracted from RollingFactorCovarData via extract_rolling_clusters().
         returns_freq: Return frequency. String or pd.Series for mixed-freq.
         long_span: EWMA span for the long momentum signal.
             Either a scalar applied at every reporting cadence, or a per-cadence mapping
@@ -253,12 +254,13 @@ def compute_momentum_cluster_alpha(
         mean_adj_type: Mean adjustment type for EWMA computation.
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size use global statistics.
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator,
+            accepted instead of ``rolling_clusters`` so callers can pass the
+            estimator output straight through. Supplying both raises ValueError.
 
     Returns:
         Tuple of (momentum_cluster_score, raw_momentum).
     """
-    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
-
     if isinstance(returns_freq, pd.Series):
         raw_momentum = _compute_raw_momentum_mixed_freq(
             prices=prices, benchmark_price=benchmark_price,
@@ -280,7 +282,8 @@ def compute_momentum_cluster_alpha(
     # score within time-varying clusters
     momentum_cluster_score = score_within_clusters(
         raw_signal=raw_momentum,
-        rolling_covar_data=covar_data,
+        rolling_clusters=rolling_clusters,
+        rolling_covar_data=rolling_covar_data.data if rolling_covar_data is not None else None,
         min_cluster_size=min_cluster_size)
 
     return momentum_cluster_score, raw_momentum

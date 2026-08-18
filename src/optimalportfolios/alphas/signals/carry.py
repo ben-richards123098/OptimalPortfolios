@@ -194,11 +194,12 @@ def _compute_ra_carry_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_ra_carry_cluster_alpha(
         prices: pd.DataFrame,
         carry: pd.DataFrame,
-        rolling_covar_data: RollingFactorCovarData = None,
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
         returns_freq: Union[str, pd.Series] = 'W-WED',
         vol_span: Optional[Union[int, Mapping[str, int]]] = 13,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.NONE,
         min_cluster_size: int = 3,
+        rolling_covar_data: Optional[RollingFactorCovarData] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Compute risk-adjusted carry scores with time-varying cluster-based scoring.
@@ -212,8 +213,8 @@ def compute_ra_carry_cluster_alpha(
         prices: Asset price panel. Index=dates, columns=tickers. Used for the
             volatility normalisation only.
         carry: Instrument yield (carry) panel. Index=dates, columns=tickers.
-        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
-            Provides per-date cluster assignments, linkage matrices, and cutoffs.
+        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
+            Extracted from RollingFactorCovarData via extract_rolling_clusters().
         returns_freq: Return frequency for the vol estimate. String or pd.Series
             for mixed-freq.
         vol_span: EWMA span for volatility normalisation.
@@ -222,12 +223,13 @@ def compute_ra_carry_cluster_alpha(
         mean_adj_type: Mean adjustment type for EWMA vol computation.
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size use global statistics.
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator,
+            accepted instead of ``rolling_clusters`` so callers can pass the
+            estimator output straight through. Supplying both raises ValueError.
 
     Returns:
         Tuple of (carry_cluster_score, raw_ra_carry).
     """
-    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
-
     if isinstance(returns_freq, pd.Series):
         raw_ra_carry = _compute_raw_ra_carry_mixed_freq(
             prices=prices, carry=carry,
@@ -245,7 +247,8 @@ def compute_ra_carry_cluster_alpha(
     # score within time-varying clusters
     carry_cluster_score = score_within_clusters(
         raw_signal=raw_ra_carry,
-        rolling_covar_data=covar_data,
+        rolling_clusters=rolling_clusters,
+        rolling_covar_data=rolling_covar_data.data if rolling_covar_data is not None else None,
         min_cluster_size=min_cluster_size)
 
     return carry_cluster_score, raw_ra_carry
