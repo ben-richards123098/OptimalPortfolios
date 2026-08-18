@@ -269,7 +269,7 @@ def _compute_residual_reversal_mixed_freq(
 def compute_residual_reversal_cluster_alpha(
         prices: pd.DataFrame,
         benchmark_price: pd.Series = None,
-        rolling_covar_data: RollingFactorCovarData = None,
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         beta_span: Union[int, Mapping[str, int]] = 12,
         long_span: Union[int, Mapping[str, int]] = 1,
@@ -277,6 +277,7 @@ def compute_residual_reversal_cluster_alpha(
         vol_span: Optional[Union[int, Mapping[str, int]]] = 13,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.EWMA,
         min_cluster_size: int = 3,
+        rolling_covar_data: Optional[RollingFactorCovarData] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Compute residual reversal with time-varying cluster-based scoring.
@@ -293,8 +294,8 @@ def compute_residual_reversal_cluster_alpha(
     Args:
         prices: Asset price panel. Index=dates, columns=tickers.
         benchmark_price: Benchmark price series. If None, uses equal-weight.
-        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
-            Provides per-date cluster assignments, linkage matrices, and cutoffs.
+        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
+            Extracted from RollingFactorCovarData via extract_rolling_clusters().
         returns_freq: Return frequency. String or pd.Series for mixed-freq.
         beta_span: EWMA span for benchmark beta estimation.
             Either a scalar applied at every reporting cadence, or a per-cadence mapping
@@ -311,12 +312,13 @@ def compute_residual_reversal_cluster_alpha(
         mean_adj_type: Mean adjustment type for EWMA beta regression.
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size use global statistics.
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator,
+            accepted instead of ``rolling_clusters`` so callers can pass the
+            estimator output straight through. Supplying both raises ValueError.
 
     Returns:
         Tuple of (residual_reversal_cluster_score, raw_residual_reversal).
     """
-    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
-
     if isinstance(returns_freq, pd.Series):
         raw_residual_reversal = _compute_raw_residual_reversal_mixed_freq(
             prices=prices, benchmark_price=benchmark_price,
@@ -339,7 +341,8 @@ def compute_residual_reversal_cluster_alpha(
     # score within time-varying clusters (raw is already negated)
     residual_reversal_score = score_within_clusters(
         raw_signal=raw_residual_reversal,
-        rolling_covar_data=covar_data,
+        rolling_clusters=rolling_clusters,
+        rolling_covar_data=rolling_covar_data.data if rolling_covar_data is not None else None,
         min_cluster_size=min_cluster_size)
 
     return residual_reversal_score, raw_residual_reversal

@@ -346,6 +346,44 @@ def test_nan_cluster_assignments_are_dropped() -> None:
     assert scored.loc[SIGNAL_DATES[0], TICKERS[-1]] == 0.0
 
 
+def test_either_cluster_source_produces_the_same_scores() -> None:
+    """the snapshot form only saves the caller an extraction step, so it must not move a number"""
+    raw = make_raw_signal()
+    clusters = {SIGNAL_DATES[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS)}
+    from_clusters = score_within_clusters(raw_signal=raw, rolling_clusters=clusters)
+    from_snapshots = score_within_clusters(raw_signal=raw,
+                                           rolling_covar_data=make_covar_snapshots(clusters))
+    pd.testing.assert_frame_equal(from_clusters, from_snapshots)
+
+
+def test_the_cluster_mapping_still_binds_positionally() -> None:
+    """callers written against the original signature pass clusters second, so keep that slot"""
+    raw = make_raw_signal()
+    clusters = {SIGNAL_DATES[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS)}
+    pd.testing.assert_frame_equal(
+        score_within_clusters(raw, clusters, 3),
+        score_within_clusters(raw_signal=raw, rolling_clusters=clusters, min_cluster_size=3))
+
+
+def test_supplying_both_cluster_sources_raises() -> None:
+    """the two sources can disagree, so silently preferring one would hide the mistake"""
+    raw = make_raw_signal()
+    clusters = {SIGNAL_DATES[0]: pd.Series(['a'] * 5 + ['b'] * 3, index=TICKERS)}
+    with pytest.raises(ValueError, match='not both'):
+        score_within_clusters(raw_signal=raw, rolling_clusters=clusters,
+                              rolling_covar_data=make_covar_snapshots(clusters))
+
+
+def test_a_snapshot_carrying_no_partition_is_not_an_estimation_date() -> None:
+    """a date the estimator could not partition has no assignment to carry forward"""
+    raw = make_raw_signal()
+    snapshots = make_covar_snapshots(
+        {SIGNAL_DATES[1]: pd.Series(['a'] * 4 + ['b'] * 4, index=TICKERS)})
+    snapshots[SIGNAL_DATES[0]] = SimpleNamespace(clusters=None, linkages=None, cutoffs=None)
+    scored = score_within_clusters(raw_signal=raw, rolling_covar_data=snapshots)
+    assert np.allclose(scored.loc[SIGNAL_DATES[0]].to_numpy(), 0.0)
+
+
 # --------------------------------------------------------------------------- #
 # the signal dispatcher
 # --------------------------------------------------------------------------- #

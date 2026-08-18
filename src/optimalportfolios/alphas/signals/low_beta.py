@@ -187,11 +187,12 @@ def _compute_low_beta_alpha_mixed_freq(prices: pd.DataFrame,
 def compute_low_beta_cluster_alpha(
         prices: pd.DataFrame,
         benchmark_price: pd.Series = None,
-        rolling_covar_data: RollingFactorCovarData = None,
+        rolling_clusters: Optional[Dict[pd.Timestamp, pd.Series]] = None,
         returns_freq: Union[str, pd.Series] = 'ME',
         beta_span: Union[int, Mapping[str, int]] = 12,
         mean_adj_type: qis.MeanAdjType = qis.MeanAdjType.EWMA,
         min_cluster_size: int = 3,
+        rolling_covar_data: Optional[RollingFactorCovarData] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Compute low-beta scores with time-varying cluster-based scoring.
@@ -203,8 +204,8 @@ def compute_low_beta_cluster_alpha(
     Args:
         prices: Asset price panel. Index=dates, columns=tickers.
         benchmark_price: Benchmark price series. If None, uses equal-weight.
-        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator.
-            Provides per-date cluster assignments, linkage matrices, and cutoffs.
+        rolling_clusters: Dict mapping dates to pd.Series (ticker → cluster_id).
+            Extracted from RollingFactorCovarData via extract_rolling_clusters().
         returns_freq: Return frequency. String or pd.Series for mixed-freq.
         beta_span: EWMA span for beta estimation.
             Either a scalar applied at every reporting cadence, or a per-cadence mapping
@@ -212,12 +213,13 @@ def compute_low_beta_cluster_alpha(
         mean_adj_type: Mean adjustment type for EWMA regression.
         min_cluster_size: Minimum cluster size for within-cluster scoring.
             Clusters with size <= min_cluster_size use global statistics.
+        rolling_covar_data: RollingFactorCovarData from FactorCovarEstimator,
+            accepted instead of ``rolling_clusters`` so callers can pass the
+            estimator output straight through. Supplying both raises ValueError.
 
     Returns:
         Tuple of (beta_cluster_score, raw_beta).
     """
-    covar_data = rolling_covar_data.data if rolling_covar_data is not None else {}
-
     if isinstance(returns_freq, pd.Series):
         raw_beta = _compute_raw_beta_mixed_freq(
             prices=prices, benchmark_price=benchmark_price,
@@ -238,7 +240,8 @@ def compute_low_beta_cluster_alpha(
     # score within time-varying clusters
     beta_cluster_score = score_within_clusters(
         raw_signal=negated_beta,
-        rolling_covar_data=covar_data,
+        rolling_clusters=rolling_clusters,
+        rolling_covar_data=rolling_covar_data.data if rolling_covar_data is not None else None,
         min_cluster_size=min_cluster_size)
 
     return beta_cluster_score, raw_beta
